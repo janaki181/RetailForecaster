@@ -5,13 +5,44 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import Product, InventoryLog, ReorderOrder, DemandForecast, Setting
+from models import (
+    Product,
+    InventoryLog,
+    ReorderOrder,
+    DemandForecast,
+    Setting,
+    Sale,
+    SeasonalPattern,
+    ImportStagingRow,
+    ImportJob,
+    Shop,
+)
 from schemas import InventoryAdjust
-from auth import get_current_user
+from auth import get_current_user, require_admin
 from ml.reorder_engine import reorder_recommendations
 from ml.forecaster import forecast_product
 
 router = APIRouter(prefix="/api/inventory", tags=["inventory"])
+
+
+@router.delete("/clear-store-data")
+def clear_store_data(
+    db: Session = Depends(get_db),
+    user=Depends(require_admin),
+):
+    shop_id = db.info.get("shop_id")
+    product_ids = db.query(Product.id).filter(Product.shop_id == shop_id).subquery()
+    db.query(InventoryLog).filter(InventoryLog.product_id.in_(product_ids)).delete(synchronize_session=False)
+    db.query(Sale).filter(Sale.product_id.in_(product_ids)).delete(synchronize_session=False)
+    db.query(DemandForecast).filter(DemandForecast.product_id.in_(product_ids)).delete(synchronize_session=False)
+    db.query(SeasonalPattern).filter(SeasonalPattern.product_id.in_(product_ids)).delete(synchronize_session=False)
+    db.query(ReorderOrder).filter(ReorderOrder.product_id.in_(product_ids)).delete(synchronize_session=False)
+    shop_jobs = db.query(ImportJob.id).filter(ImportJob.shop_id == shop_id).subquery()
+    db.query(ImportStagingRow).filter(ImportStagingRow.import_id.in_(shop_jobs)).delete(synchronize_session=False)
+    db.query(ImportJob).filter(ImportJob.shop_id == shop_id).delete(synchronize_session=False)
+    db.query(Product).filter(Product.shop_id == shop_id).delete(synchronize_session=False)
+    db.commit()
+    return {"cleared": True}
 
 
 # FIXED: proper JSON body schema for create-po (was query params before)
@@ -44,16 +75,13 @@ def inventory_summary(db: Session = Depends(get_db), _=Depends(get_current_user)
 def stock_by_location(db: Session = Depends(get_db), _=Depends(get_current_user)):
     rec_map = {r["product_id"]: r for r in reorder_recommendations(db)}
     products = db.query(Product).all()
+    shop = db.query(Shop).filter(Shop.id == db.info.get("shop_id")).first()
+    soon_days = int(shop.stockout_soon_days) if shop else 15
     out = []
     for p in products:
         rec = rec_map.get(p.id, {})
-        urgency = rec.get("urgency", "Low")
-        badge = (
-            "Yes" if urgency in ["Critical", "High"]
-            else "Soon" if urgency == "Medium"
-            else "No"
-        )
         days_left = rec.get("days_of_stock_remaining")
+        badge = "Yes" if days_left is not None and days_left <= 7 else "Soon" if days_left is not None and days_left <= soon_days else "No"
         reorder_qty = rec.get("reorder_qty_recommended", 0)
         out.append({
             "item": p.name,
@@ -61,6 +89,7 @@ def stock_by_location(db: Session = Depends(get_db), _=Depends(get_current_user)
             "on_hand": p.stock,
             "reorder_status": badge,
             "days_of_stock_remaining": days_left,
+            "stockout_soon_days": soon_days,
             "tooltip": (
                 f"Stockout in {int(days_left)} days | Reorder {reorder_qty} units"
                 if days_left else f"Reorder {reorder_qty} units"

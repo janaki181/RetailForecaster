@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import "../styles/dashboard.css";
-import { api, downloadFile } from "../api/client";
+import { api, API_BASE, downloadFile } from "../api/client";
 
 // FIXED: Export button triggers real CSV download, not a useless modal
 // FIXED: all data live from backend
 
 const STATUS_STYLE = {
   Delivered:  { background: "#dcfce7", color: "#15803d" },
+  Returned:   { background: "#fee2e2", color: "#b91c1c" },
   Shipped:    { background: "#dbeafe", color: "#1d4ed8" },
   Packed:     { background: "#fef9c3", color: "#854d0e" },
   Processing: { background: "#f3f4f6", color: "#475569" },
@@ -42,12 +43,18 @@ function Sales() {
   const [formErr, setFormErr] = useState("");
   const [formMsg, setFormMsg] = useState("");
   const [statusSavingId, setStatusSavingId] = useState(null);
+  const [importMessage, setImportMessage] = useState("");
+  const [importError, setImportError] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [mappingFile, setMappingFile] = useState(null);
+  const [mappingPreview, setMappingPreview] = useState(null);
+  const [columnMapping, setColumnMapping] = useState({});
   const [form, setForm] = useState({
     product_id: "",
     customer_name: "",
     channel: "In-Store",
     quantity: "1",
-    status: "Delivered",
+    status: "Processing",
   });
 
   const load = () => {
@@ -73,6 +80,76 @@ function Sales() {
   }, []);
 
   const handleExport = () => downloadFile("/api/reports/export/csv", "sales_report.csv");
+  const handleTemplateDownload = () =>
+    downloadFile("/api/imports/template", "retail_sales_template.csv");
+
+  const handleImport = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    setImportError("");
+    setImportMessage("");
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const token = localStorage.getItem("rf_token");
+      const response = await fetch(`${API_BASE}/api/imports/sales-preview`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: form,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = data.detail;
+        const message = typeof detail === "object" ? detail.message : detail;
+        throw new Error(message || "Upload failed.");
+      }
+      setMappingFile(file);
+      setMappingPreview(data);
+      setColumnMapping({});
+    } catch (err) {
+      setImportError(err.message || "Upload failed.");
+    }
+  };
+
+  const confirmSalesImport = async () => {
+    if (!mappingFile) return;
+    if (!columnMapping.sale_date || !columnMapping.quantity ||
+        (!columnMapping.product_name && !columnMapping.sku)) {
+      setImportError("Map Sales Date, Quantity, and either Product Name or SKU.");
+      return;
+    }
+
+    setUploading(true);
+    setImportError("");
+    setImportMessage("");
+    try {
+      const form = new FormData();
+      form.append("file", mappingFile);
+      form.append("mapping_json", JSON.stringify(columnMapping));
+      const token = localStorage.getItem("rf_token");
+      const response = await fetch(`${API_BASE}/api/imports/upload`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: form,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = data.detail;
+        throw new Error(typeof detail === "object" ? detail.message : detail || "Import failed.");
+      }
+      setImportMessage(`Import #${data.id}: ${data.accepted} sales accepted, ${data.rejected} rejected.`);
+      setMappingPreview(null);
+      setMappingFile(null);
+      setColumnMapping({});
+      load();
+    } catch (err) {
+      setImportError(err.message || "Import failed.");
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const handleCreateSale = async (e) => {
     e.preventDefault();
@@ -93,7 +170,7 @@ function Sales() {
         customer_name: "",
         channel: "In-Store",
         quantity: "1",
-        status: "Delivered",
+        status: "Processing",
       });
       load();
     } catch (err) {
@@ -108,7 +185,8 @@ function Sales() {
     try {
       await api.put(`/api/sales/${saleId}/status`, { status: nextStatus });
       load();
-    } catch (_err) {
+    } catch (err) {
+      setFormErr(err.message || "Failed to update order status.");
     } finally {
       setStatusSavingId(null);
     }
@@ -122,6 +200,19 @@ function Sales() {
           <h2>Sales</h2>
           <p className="topbar-subtitle">Daily orders, channels, and conversion outcomes</p>
         </div>
+        <button className="page-action" onClick={handleTemplateDownload}>
+          Download Template
+        </button>
+        <label className="page-action" style={{ cursor: uploading ? "wait" : "pointer" }}>
+          {uploading ? "Uploading..." : "Import Sales"}
+          <input
+            type="file"
+            accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            onChange={handleImport}
+            disabled={uploading}
+            style={{ display: "none" }}
+          />
+        </label>
         <button className="page-action" onClick={handleExport}>
           Export CSV
         </button>
@@ -129,6 +220,86 @@ function Sales() {
           Record Sale
         </button>
       </div>
+
+      {importError && <p style={{ color: "#ef4444", fontSize: 13, marginBottom: 12 }}>{importError}</p>}
+      {importMessage && <p style={{ color: "#15803d", fontSize: 13, marginBottom: 12 }}>{importMessage}</p>}
+
+      {mappingPreview && (
+        <div className="page-form-overlay">
+          <div className="page-form-modal" style={{ maxWidth: 760, maxHeight: "90vh", overflowY: "auto" }}>
+            <div className="page-form-header">
+              <h3>Map Sales Columns</h3>
+              <button
+                className="page-form-close"
+                onClick={() => {
+                  setMappingPreview(null);
+                  setMappingFile(null);
+                  setColumnMapping({});
+                }}
+              >
+                Close
+              </button>
+            </div>
+            <p className="page-form-description">
+              Match each Sales field to a column in {mappingPreview.filename}. The imported rows update Sales, Dashboard, Analytics, and Inventory.
+            </p>
+            <form
+              className="page-form-body"
+              onSubmit={(event) => {
+                event.preventDefault();
+                confirmSalesImport();
+              }}
+            >
+              {mappingPreview.target_fields.map((field) => (
+                <label key={field.key} className="page-form-field">
+                  <span>{field.label}{field.required ? " *" : ""}</span>
+                  <select
+                    value={columnMapping[field.key] || ""}
+                    onChange={(event) =>
+                      setColumnMapping((current) => ({
+                        ...current,
+                        [field.key]: event.target.value,
+                      }))
+                    }
+                    required={field.required}
+                    style={{ padding: "10px 12px", border: "1px solid #cbd5e1", borderRadius: 8 }}
+                  >
+                    <option value="">Do not map</option>
+                    {mappingPreview.headers.map((header) => (
+                      <option key={header} value={header}>{header}</option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+
+              <div style={{ gridColumn: "1 / -1", overflowX: "auto" }}>
+                <table className="table-clean">
+                  <thead>
+                    <tr>{mappingPreview.headers.map((header) => <th key={header}>{header}</th>)}</tr>
+                  </thead>
+                  <tbody>
+                    {mappingPreview.sample_rows.map((row, index) => (
+                      <tr key={index}>
+                        {mappingPreview.headers.map((header) => <td key={header}>{row[header]}</td>)}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {importError && <p style={{ color: "#ef4444", gridColumn: "1 / -1" }}>{importError}</p>}
+              <button
+                type="submit"
+                className="page-action"
+                disabled={uploading}
+                style={{ gridColumn: "1 / -1" }}
+              >
+                {uploading ? "Importing..." : "Import Sales"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* ── KPI Cards ──────────────────────────── */}
       <p className="section-label">Overview</p>
@@ -216,10 +387,10 @@ function Sales() {
                   onChange={(e) => setForm((f) => ({ ...f, status: e.target.value }))}
                   style={{ padding: "10px 12px", border: "1px solid #cbd5e1", borderRadius: 8 }}
                 >
-                  <option>Delivered</option>
-                  <option>Shipped</option>
-                  <option>Packed</option>
                   <option>Processing</option>
+                  <option>Packed</option>
+                  <option>Shipped</option>
+                  <option>Delivered</option>
                 </select>
               </label>
 
@@ -289,10 +460,11 @@ function Sales() {
                             cursor: "pointer",
                           }}
                         >
-                          <option>Processing</option>
-                          <option>Packed</option>
-                          <option>Shipped</option>
-                          <option>Delivered</option>
+                          {o.status === "Processing" && <option>Packed</option>}
+                          {o.status === "Packed" && <option>Shipped</option>}
+                          {o.status === "Shipped" && <option>Delivered</option>}
+                          {o.status === "Delivered" && <option>Returned</option>}
+                          <option>{o.status}</option>
                         </select>
                       </td>
                     </tr>

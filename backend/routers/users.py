@@ -5,7 +5,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import User, ActivityNote
+from models import User, ActivityNote, ShopMember
 from schemas import UserInvite, ActivityNoteCreate
 from auth import require_admin, get_password_hash, get_current_user
 from ml.llm_insights import generate_user_activity_notes
@@ -43,8 +43,11 @@ def invite_user(payload: UserInvite, db: Session = Depends(get_db), _=Depends(re
         status="Active",
         password_hash=get_password_hash(temp_password),
         last_seen=datetime.utcnow(),
+        shop_id=db.info.get("shop_id"),
     )
     db.add(u)
+    db.flush()
+    db.add(ShopMember(user_id=u.id, shop_id=db.info.get("shop_id"), role=payload.role))
     db.commit()
     return {"id": u.id, "temp_password": temp_password}
 

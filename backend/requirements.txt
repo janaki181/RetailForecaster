@@ -24,6 +24,7 @@ sqlalchemy
 psycopg2-binary
 python-jose[cryptography]
 passlib[bcrypt]
+bcrypt==4.0.1
 python-multipart
 scikit-learn
 pandas
@@ -32,3 +33,5 @@ apscheduler
 python-dotenv
 email-validator
 lxml
+openpyxl
+alembic

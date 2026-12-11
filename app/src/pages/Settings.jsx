@@ -146,6 +146,7 @@ function Settings() {
             <SettingRow label="Forecast Horizon"  settingKey="forecast_horizon" value={String(s?.store?.forecast_horizon ?? "")} onSave={handleSave} type="number" />
             <SettingRow label="Warehouse Capacity" settingKey="max_warehouse_capacity" value={String(s?.inventory?.max_warehouse_capacity ?? "")} onSave={handleSave} type="number" />
             <SettingRow label="Safety Buffer Days" settingKey="safety_buffer_days" value={String(s?.inventory?.safety_buffer_days ?? "")} onSave={handleSave} type="number" />
+            <SettingRow label="Mark stockout as Soon within (days)" settingKey="stockout_soon_days" value={String(s?.inventory?.stockout_soon_days ?? 15)} onSave={handleSave} type="number" />
           </div>
         </div>
 

@@ -19,6 +19,7 @@ import Analytics  from "./pages/Analytics";
 import Inventory  from "./pages/Inventory";
 import Users      from "./pages/Users";
 import Settings   from "./pages/Settings";
+import Files      from "./pages/Files";
 
 const ROLE_ACCESS = {
   dashboard: ["Admin", "Store Manager", "Sales Associate", "Inventory Lead", "Analyst"],
@@ -28,6 +29,7 @@ const ROLE_ACCESS = {
   inventory: ["Admin", "Store Manager", "Inventory Lead"],
   users: ["Admin"],
   settings: ["Admin"],
+  files: ["Admin", "Store Manager", "Inventory Lead", "Sales Associate", "Analyst"],
 };
 
 function App() {
@@ -100,6 +102,7 @@ function App() {
         <Route path="/inventory" element={can("inventory") ? <Inventory /> : <Navigate to="/dashboard" replace />} />
         <Route path="/users"     element={can("users") ? <Users /> : <Navigate to="/dashboard" replace />}     />
         <Route path="/settings"  element={can("settings") ? <Settings /> : <Navigate to="/dashboard" replace />}  />
+        <Route path="/files"     element={can("files") ? <Files /> : <Navigate to="/dashboard" replace />} />
       </Route>
     </Routes>
   );

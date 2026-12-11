@@ -7,10 +7,19 @@ from database import get_db
 from models import Sale, Product, InventoryLog, Setting
 from schemas import SaleCreate, SaleStatusUpdate
 from auth import get_current_user
+from channel_utils import normalize_channel
 from ml.forecaster import forecast_product
 from ml.llm_insights import generate_channel_insights
 
 router = APIRouter(prefix="/api/sales", tags=["sales"])
+
+_STATUS_TRANSITIONS = {
+    "Processing": {"Processing", "Packed"},
+    "Packed": {"Packed", "Shipped"},
+    "Shipped": {"Shipped", "Delivered"},
+    "Delivered": {"Delivered", "Returned"},
+    "Returned": {"Returned"},
+}
 
 
 def _is_fulfilled_status(status: str) -> bool:
@@ -24,6 +33,13 @@ def _has_sale_deduction_log(db: Session, sale_id: int) -> bool:
         .first()
         is not None
     )
+
+
+def _validate_status(status: str) -> str:
+    normalized = (status or "").strip().title()
+    if normalized not in _STATUS_TRANSITIONS:
+        raise HTTPException(status_code=400, detail="Invalid sale status")
+    return normalized
 
 
 @router.get("/summary")
@@ -100,12 +116,15 @@ def list_sales(start_date: str = None, end_date: str = None, channel: str = None
 
 @router.post("")
 def create_sale(payload: SaleCreate, db: Session = Depends(get_db), _=Depends(get_current_user)):
+    status = _validate_status(payload.status)
+    if status == "Returned":
+        raise HTTPException(status_code=400, detail="A new sale cannot start as Returned")
     p = db.query(Product).filter(Product.id == payload.product_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Product not found")
     if payload.quantity <= 0:
         raise HTTPException(status_code=400, detail="Quantity must be positive")
-    should_deduct = _is_fulfilled_status(payload.status)
+    should_deduct = _is_fulfilled_status(status)
     if should_deduct and p.stock < payload.quantity:
         raise HTTPException(status_code=400, detail="Insufficient stock")
 
@@ -113,10 +132,10 @@ def create_sale(payload: SaleCreate, db: Session = Depends(get_db), _=Depends(ge
     s = Sale(
         product_id=payload.product_id,
         customer_name=payload.customer_name,
-        channel=payload.channel,
+        channel=normalize_channel(payload.channel),
         quantity=payload.quantity,
         revenue=revenue,
-        status=payload.status,
+        status=status,
     )
     db.add(s)
     db.commit()
@@ -142,14 +161,23 @@ def update_sale_status(sale_id: int, payload: SaleStatusUpdate, db: Session = De
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
 
-    old_status = sale.status
-    sale.status = payload.status
+    old_status = _validate_status(sale.status)
+    new_status = _validate_status(payload.status)
+    if new_status not in _STATUS_TRANSITIONS[old_status]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid status transition: {old_status} -> {new_status}",
+        )
+    sale.status = new_status
 
-    if _is_fulfilled_status(payload.status) and not _has_sale_deduction_log(db, sale.id):
+    if _is_fulfilled_status(new_status) and not _has_sale_deduction_log(db, sale.id):
         if product.stock < sale.quantity:
             raise HTTPException(status_code=400, detail="Insufficient stock to mark as shipped/delivered")
         product.stock -= sale.quantity
         db.add(InventoryLog(product_id=product.id, change_qty=-sale.quantity, reason=f"Sale #{sale.id}"))
+    elif new_status == "Returned" and old_status == "Delivered":
+        product.stock += sale.quantity
+        db.add(InventoryLog(product_id=product.id, change_qty=sale.quantity, reason=f"Return #{sale.id}"))
 
     db.commit()
     forecast_product(db, product.id, horizon=7)
@@ -157,7 +185,7 @@ def update_sale_status(sale_id: int, payload: SaleStatusUpdate, db: Session = De
     return {
         "sale_id": sale.id,
         "old_status": old_status,
-        "new_status": sale.status,
+        "new_status": new_status,
         "stock_after": product.stock,
     }
 
@@ -171,7 +199,11 @@ def channel_mix(db: Session = Depends(get_db), _=Depends(get_current_user)):
         .group_by(Sale.channel)
         .all()
     )
-    total = sum(float(r.rev) for r in rows) or 1.0
-    data = {r.channel: round((float(r.rev) / total) * 100, 2) for r in rows}
+    channel_revenue = {}
+    for row in rows:
+        label = normalize_channel(row.channel)
+        channel_revenue[label] = channel_revenue.get(label, 0.0) + float(row.rev)
+    total = sum(channel_revenue.values()) or 1.0
+    data = {label: round(revenue / total * 100, 2) for label, revenue in channel_revenue.items()}
     notes = generate_channel_insights(str(data))
     return {"breakdown_pct": data, "insights": notes}

@@ -6,7 +6,7 @@ import KPIGrid from "../components/dashboard/KPIGrid";
 import SalesChart from "../components/dashboard/SalesChart";
 import CategoryChart from "../components/dashboard/CategoryChart";
 import ProductTable from "../components/dashboard/ProductTable";
-import Alerts from "../components/dashboard/Alerts";
+import WeeklyDemand from "../components/dashboard/WeeklyDemand";
 import Footer from "../components/Footer";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
@@ -16,20 +16,23 @@ function Dashboard() {
   const [summary, setSummary] = useState(null);
   const [salesTrend, setSalesTrend] = useState({ labels: [], actual_values: [], forecast_values: [] });
   const [categories, setCategories] = useState([]);
-  const [alerts, setAlerts] = useState([]);
+  const [weeklyDemand, setWeeklyDemand] = useState(null);
+  const [forecastLoading, setForecastLoading] = useState(true);
   const [topProducts, setTopProducts] = useState([]);
+  const [readiness, setReadiness] = useState(null);
 
   useEffect(() => {
     let isMounted = true;
 
     async function loadDashboard() {
       try {
-        const [summaryData, salesTrendData, categoryData, alertData, topData] = await Promise.all([
+        const [summaryData, salesTrendData, categoryData, weeklyDemandData, topData, readinessData] = await Promise.all([
           api.get("/api/dashboard/summary"),
           api.get("/api/dashboard/sales-trend"),
           api.get("/api/dashboard/category-performance"),
-          api.get("/api/dashboard/demand-alerts"),
+          api.get("/api/dashboard/weekly-demand"),
           api.get("/api/products/top-performing"),
+          api.get("/api/dashboard/readiness"),
         ]);
 
         if (!isMounted) {
@@ -39,7 +42,8 @@ function Dashboard() {
         setSummary(summaryData);
         setSalesTrend(salesTrendData || { labels: [], actual_values: [], forecast_values: [] });
         setCategories(categoryData || []);
-        setAlerts(alertData || []);
+        setWeeklyDemand(weeklyDemandData || null);
+        setReadiness(readinessData);
         setTopProducts(
           (topData || []).slice(0, 5).map((item) => ({
             name: item.name,
@@ -52,6 +56,8 @@ function Dashboard() {
           return;
         }
         setSummary(null);
+      } finally {
+        if (isMounted) setForecastLoading(false);
       }
     }
 
@@ -98,17 +104,24 @@ function Dashboard() {
     ];
   }, [summary]);
 
-  const handleLogout = () => {
-    localStorage.removeItem("rf_auth");
-    localStorage.removeItem("rf_token");
-    navigate("/");
-    window.location.reload();
-  };
-
   return (
     <>
       <div className="dashboard page-shell">
-        <Topbar onLogout={handleLogout} />
+        <Topbar />
+
+        {readiness && !readiness.has_data && (
+          <div className="card" style={{ marginBottom: 18, border: "1px solid #c4b5fd", background: "#faf5ff" }}>
+            <h3>Start with your real shop data</h3>
+            <p style={{ color: "#475569", fontSize: 13, margin: "8px 0 14px" }}>
+              No products or sales are recorded yet. Add inventory or enter a sale before using forecasts.
+            </p>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <button className="page-action" onClick={() => navigate("/products")}>Add Products</button>
+              <button className="page-action" onClick={() => navigate("/inventory")}>Add Inventory</button>
+              <button className="page-action" onClick={() => navigate("/sales")}>Record Sale</button>
+            </div>
+          </div>
+        )}
 
         <p className="section-label">Overview</p>
         <KPIGrid kpis={kpis} />
@@ -126,7 +139,7 @@ function Dashboard() {
         <p className="section-label">Intelligence</p>
         <div className="bottom-row">
           <ProductTable topProducts={topProducts} />
-          <Alerts alerts={alerts} />
+          <WeeklyDemand forecast={weeklyDemand} loading={forecastLoading} />
         </div>
       </div>
 

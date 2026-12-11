@@ -2,7 +2,7 @@ import random
 from datetime import datetime, timedelta
 
 from database import SessionLocal, engine
-from models import Base, Product, Sale, User, Setting, InventoryLog
+from models import Base, Product, Sale, User, Setting, InventoryLog, Shop, ShopMember
 from auth import get_password_hash
 
 
@@ -57,17 +57,33 @@ def run_seed():
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
 
-    if db.query(Product).count() > 0:
-        db.close()
-        return
+    default_shop = db.query(Shop).filter(Shop.name == "Default Store").first()
+    if not default_shop:
+        default_shop = db.query(Shop).order_by(Shop.id.asc()).first()
+    if not default_shop:
+        default_shop = Shop(name="Default Store")
+        db.add(default_shop)
+        db.flush()
 
-    users = [
-        User(name="Admin User", email="admin@retail.com", password_hash=get_password_hash("admin123"), role="Admin", status="Active"),
-        User(name="Store Manager", email="manager@retail.com", password_hash=get_password_hash("manager123"), role="Store Manager", status="Active"),
-        User(name="Sales Associate", email="sales@retail.com", password_hash=get_password_hash("sales123"), role="Sales Associate", status="Active"),
-        User(name="Analyst", email="analyst@retail.com", password_hash=get_password_hash("analyst123"), role="Analyst", status="Active"),
-    ]
-    db.add_all(users)
+    for user in db.query(User).all():
+        membership = db.query(ShopMember).filter(ShopMember.user_id == user.id).first()
+        if not membership:
+            user.shop_id = default_shop.id
+            db.add(ShopMember(user_id=user.id, shop_id=default_shop.id, role=user.role))
+    db.commit()
+
+    if db.query(User).count() == 0:
+        users = [
+            User(name="Admin User", email="admin@retail.com", password_hash=get_password_hash("admin123"), shop_id=default_shop.id, role="Admin", status="Active"),
+            User(name="Store Manager", email="manager@retail.com", password_hash=get_password_hash("manager123"), shop_id=default_shop.id, role="Store Manager", status="Active"),
+            User(name="Sales Associate", email="sales@retail.com", password_hash=get_password_hash("sales123"), shop_id=default_shop.id, role="Sales Associate", status="Active"),
+            User(name="Analyst", email="analyst@retail.com", password_hash=get_password_hash("analyst123"), shop_id=default_shop.id, role="Analyst", status="Active"),
+        ]
+        db.add_all(users)
+        db.flush()
+        for user in users:
+            db.add(ShopMember(user_id=user.id, shop_id=default_shop.id, role=user.role))
+        db.commit()
 
     default_settings = {
         "currency": "INR",
@@ -85,61 +101,8 @@ def run_seed():
         "sessions_today": "200",
     }
     for k, v in default_settings.items():
-        db.add(Setting(key=k, value=v))
-
-    products = []
-    for idx, (name, category, season_tag) in enumerate(PRODUCTS, start=1):
-        p = Product(
-            sku=f"SKU-{idx:04d}",
-            name=name,
-            category=category,
-            gender=random.choice(["Men", "Women", "Kids", "Unisex"]),
-            size=random.choice(["S", "M", "L", "XL", "One Size"]),
-            color=random.choice(["Black", "Blue", "Red", "Green", "White", "Grey"]),
-            price=round(random.uniform(499, 3999), 2),
-            cost_price=round(random.uniform(250, 2500), 2),
-            stock=random.randint(80, 220),
-            min_stock=random.randint(20, 50),
-            location=random.choice(["A1", "A2", "B1", "B2", "C1"]),
-            season_tag=season_tag,
-        )
-        products.append(p)
-        db.add(p)
-
-    db.commit()
-
-    channels = ["Online", "In-Store", "Marketplace"]
-    statuses = ["Delivered", "Shipped", "Packed", "Processing"]
-    customers = [
-        "Aarav", "Vivaan", "Aditya", "Isha", "Diya", "Riya", "Aanya", "Kabir", "Arjun", "Meera", "Zoya", "Anaya"
-    ]
-
-    start_day = datetime.utcnow() - timedelta(days=180)
-    for day_idx in range(180):
-        d = start_day + timedelta(days=day_idx)
-        for p in products:
-            base = random.uniform(0.6, 2.3)
-            qty = int(max(0, round(base * _season_factor(d, p.season_tag))))
-            if qty == 0:
-                continue
-            revenue = qty * p.price
-            s = Sale(
-                product_id=p.id,
-                customer_name=random.choice(customers),
-                channel=random.choice(channels),
-                quantity=qty,
-                revenue=revenue,
-                status=random.choice(statuses),
-                sale_date=d,
-            )
-            p.stock = max(0, p.stock - qty)
-            db.add(s)
-            db.add(InventoryLog(product_id=p.id, change_qty=-qty, reason="Sale", timestamp=d))
-
-            if p.stock < p.min_stock:
-                restock = random.randint(50, 140)
-                p.stock += restock
-                db.add(InventoryLog(product_id=p.id, change_qty=restock, reason="Restock", timestamp=d))
+        if not db.query(Setting).filter(Setting.key == k).first():
+            db.add(Setting(key=k, value=v))
 
     db.commit()
     db.close()

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from dotenv import load_dotenv
 
 from database import get_db
-from models import User
+from models import User, ShopMember
 
 load_dotenv()
 
@@ -64,6 +64,15 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     user = db.query(User).filter(User.email == email).first()
     if user is None:
         raise credentials_exception
+    membership = (
+        db.query(ShopMember)
+        .filter(ShopMember.user_id == user.id)
+        .order_by(ShopMember.created_at.asc())
+        .first()
+    )
+    if membership is None:
+        raise HTTPException(status_code=403, detail="User is not assigned to a shop")
+    db.info["shop_id"] = membership.shop_id
     return user
 
 

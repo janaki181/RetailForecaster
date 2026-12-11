@@ -1,14 +1,13 @@
-function Topbar({ onLogout }) {
+function Topbar() {
 	return (
 		<div className="topbar">
 			<div>
-				<h2>Retail Dashboard</h2>
-				<span className="topbar-subtitle">Overview</span>
+				<p className="workspace-eyebrow">Retail operations / Intelligence hub</p>
+				<h2>Analytics overview</h2>
+				<p className="topbar-subtitle">Turn demand signals into confident replenishment decisions.</p>
 			</div>
 
-			<button type="button" className="logout-btn" onClick={onLogout}>
-				Log out
-			</button>
+			<span className="workspace-demo-badge">● &nbsp;LIVE WORKSPACE</span>
 		</div>
 	);
 }

@@ -83,6 +83,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
         name=payload.name,
         email=payload.email,
         password_hash=get_password_hash(payload.password),
+        shop_id=shop.id,
         role=role,
         status="Active",
     )

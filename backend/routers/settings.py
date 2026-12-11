@@ -1,9 +1,9 @@
 import json
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import Setting
+from models import Setting, Shop
 from schemas import SettingUpdate
 from auth import require_admin, get_current_user
 
@@ -15,8 +15,9 @@ def _setting_map(db: Session):
 
 
 @router.get("")
-def get_settings(db: Session = Depends(get_db), _=Depends(get_current_user)):
+def get_settings(db: Session = Depends(get_db), user=Depends(get_current_user)):
     data = _setting_map(db)
+    shop = db.query(Shop).filter(Shop.id == user.shop_id).first()
     return {
         "store": {
             "currency": data.get("currency", "INR"),
@@ -36,12 +37,27 @@ def get_settings(db: Session = Depends(get_db), _=Depends(get_current_user)):
         "inventory": {
             "max_warehouse_capacity": int(data.get("max_warehouse_capacity", 50000)),
             "safety_buffer_days": int(data.get("safety_buffer_days", 7)),
+            "stockout_soon_days": int(shop.stockout_soon_days if shop else 15),
         },
     }
 
 
 @router.put("")
-def put_settings(payload: SettingUpdate, db: Session = Depends(get_db), _=Depends(require_admin)):
+def put_settings(payload: SettingUpdate, db: Session = Depends(get_db), user=Depends(require_admin)):
+    if payload.key == "stockout_soon_days":
+        try:
+            days = int(payload.value)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=422, detail="Stockout threshold must be a whole number of days")
+        if days < 1 or days > 365:
+            raise HTTPException(status_code=422, detail="Stockout threshold must be between 1 and 365 days")
+        shop = db.query(Shop).filter(Shop.id == user.shop_id).first()
+        if not shop:
+            raise HTTPException(status_code=404, detail="Shop not found")
+        shop.stockout_soon_days = days
+        db.commit()
+        return {"key": payload.key, "value": str(days)}
+
     s = db.query(Setting).filter(Setting.key == payload.key).first()
     if not s:
         s = Setting(key=payload.key, value=payload.value)

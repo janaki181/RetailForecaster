@@ -1,6 +1,7 @@
 import os
 from dotenv import load_dotenv
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, text, event
+from sqlalchemy.orm import with_loader_criteria
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.orm import sessionmaker, declarative_base
 
@@ -43,6 +44,46 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 engine = create_engine(DATABASE_URL, future=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
+
+
+@event.listens_for(SessionLocal.class_, "do_orm_execute")
+def _scope_shop_reads(execute_state):
+    shop_id = execute_state.session.info.get("shop_id")
+    if shop_id is None or not execute_state.is_select:
+        return
+    from models import Product, Sale, InventoryLog, DemandForecast, SeasonalPattern, ReorderOrder, User
+
+    execute_state.statement = execute_state.statement.options(
+        with_loader_criteria(Product, lambda model: model.shop_id == shop_id, include_aliases=True),
+        with_loader_criteria(Sale, lambda model: model.shop_id == shop_id, include_aliases=True),
+        with_loader_criteria(InventoryLog, lambda model: model.shop_id == shop_id, include_aliases=True),
+        with_loader_criteria(DemandForecast, lambda model: model.shop_id == shop_id, include_aliases=True),
+        with_loader_criteria(SeasonalPattern, lambda model: model.shop_id == shop_id, include_aliases=True),
+        with_loader_criteria(ReorderOrder, lambda model: model.shop_id == shop_id, include_aliases=True),
+        with_loader_criteria(User, lambda model: model.shop_id == shop_id, include_aliases=True),
+    )
+
+
+@event.listens_for(SessionLocal.class_, "before_flush")
+def _assign_shop_to_new_products(session, flush_context, instances):
+    shop_id = session.info.get("shop_id")
+    from models import Product, Sale, InventoryLog, DemandForecast, SeasonalPattern, ReorderOrder, User
+    for obj in session.new:
+        if getattr(obj, "shop_id", None) is not None:
+            continue
+        if isinstance(obj, User):
+            obj.shop_id = shop_id
+        elif isinstance(obj, Product):
+            obj.shop_id = shop_id
+        elif isinstance(obj, (Sale, InventoryLog, DemandForecast, SeasonalPattern, ReorderOrder)):
+            product = getattr(obj, "product", None)
+            product_shop_id = getattr(product, "shop_id", None)
+            if product_shop_id is None and obj.product_id:
+                product_shop_id = session.connection().execute(
+                    text("SELECT shop_id FROM products WHERE id = :product_id"),
+                    {"product_id": obj.product_id},
+                ).scalar()
+            obj.shop_id = product_shop_id or shop_id
 
 
 def get_db():

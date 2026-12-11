@@ -12,31 +12,6 @@ const ACTION_META = {
 };
 
 const CHART_COLORS = ["#818cf8", "#c084fc", "#f472b6", "#34d399", "#fb923c"];
-const SPARKLINE_DATA = [28, 42, 35, 58, 47, 63, 71];
-
-/* ─── Mini Sparkline ────────────────────────────────────── */
-function Sparkline({ data, color }) {
-  const w = 72, h = 28;
-  const min = Math.min(...data), max = Math.max(...data);
-  const pts = data.map((v, i) => {
-    const x = (i / (data.length - 1)) * w;
-    const y = h - ((v - min) / (max - min || 1)) * (h - 2) - 1;
-    return `${x},${y}`;
-  }).join(" ");
-  const fill = pts + ` ${w},${h} 0,${h}`;
-  return (
-    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ overflow: "visible", display: "block" }}>
-      <defs>
-        <linearGradient id={`sg${color.replace("#","")}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity="0.22" />
-          <stop offset="100%" stopColor={color} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <polygon points={fill} fill={`url(#sg${color.replace("#","")})`} />
-      <polyline points={pts} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" />
-    </svg>
-  );
-}
 
 /* ─── Forecast Chart ────────────────────────────────────── */
 function ForecastChart() {
@@ -198,7 +173,6 @@ function Analytics() {
   const [highlights, setHighlights] = useState([]);
   const [actions,    setActions]    = useState([]);
   const [demand,     setDemand]     = useState([]);
-  const [seasonal,   setSeasonal]   = useState([]);
   const [loading,    setLoading]    = useState(true);
 
   useEffect(() => {
@@ -207,24 +181,22 @@ function Analytics() {
       api.get("/api/analytics/performance-highlights"),
       api.get("/api/analytics/recommended-actions"),
       api.get("/api/forecast/demand-summary"),
-      api.get("/api/analytics/seasonal-forecast"),
     ])
-      .then(([s, h, a, d, sf]) => {
+      .then(([s, h, a, d]) => {
         setSummary(s);
         setHighlights(h.highlights || []);
         setActions(a.actions || []);
         setDemand(d.slice(0, 8));
-        setSeasonal(sf);
       })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
 
   const kpis = [
-    { label: "Sessions", period: "7-day window", value: loading ? "—" : summary?.sessions_7d?.toLocaleString() ?? "—", color: "#818cf8", trend: "+12%", up: true, invertGood: false },
-    { label: "Bounce Rate", period: "current rate", value: loading ? "—" : `${summary?.bounce_rate_pct ?? "—"}%`, color: "#f472b6", trend: "-4%", up: false, invertGood: true },
-    { label: "Forecast Confidence", period: "ML model", value: loading ? "—" : summary?.forecast_confidence_pct != null ? `${summary.forecast_confidence_pct.toFixed(1)}%` : "—", color: "#34d399", trend: "+2.1%", up: true, invertGood: false },
-    { label: "Returning Users", period: "30-day avg", value: loading ? "—" : `${summary?.returning_users_pct ?? "—"}%`, color: "#c084fc", trend: "+8%", up: true, invertGood: false },
+    { label: "Orders", period: "last 7 days", value: loading ? "—" : summary?.orders_7d?.toLocaleString() ?? "—", color: "#818cf8" },
+    { label: "Average Basket", period: "units per order · 30 days", value: loading ? "—" : `${summary?.avg_units_per_order_30d ?? "—"} units`, color: "#f472b6" },
+    { label: "Forecast Confidence", period: "next 7 days", value: loading ? "—" : summary?.forecast_confidence_pct != null ? `${summary.forecast_confidence_pct.toFixed(1)}%` : "—", color: "#34d399" },
+    { label: "Repeat Customers", period: "last 30 days", value: loading ? "—" : `${summary?.repeat_customers_pct_30d ?? "—"}%`, color: "#c084fc" },
   ];
 
   return (
@@ -448,7 +420,7 @@ function Analytics() {
         <div className="an-header">
           <div>
             <h2 className="an-title">Analytics</h2>
-            <p className="an-subtitle">Traffic, behaviour &amp; ML forecast confidence</p>
+          <p className="an-subtitle">Sales, customer patterns &amp; demand forecast confidence</p>
           </div>
           <span className="an-date-chip">
             {new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
@@ -458,9 +430,7 @@ function Analytics() {
         {/* ── Overview KPIs ── */}
         <p className="an-sec">Overview</p>
         <div className="an-kpi-row">
-          {kpis.map((k) => {
-            const isGood = k.invertGood ? !k.up : k.up;
-            return (
+          {kpis.map((k) => (
               <div key={k.label} className="an-kpi">
                 <div className="an-kpi-accent" style={{ background: `linear-gradient(90deg,${k.color}cc,${k.color}44)` }} />
                 <div className="an-kpi-meta">
@@ -468,17 +438,12 @@ function Analytics() {
                     <div className="an-kpi-label">{k.label}</div>
                     <div className="an-kpi-period">{k.period}</div>
                   </div>
-                  <Sparkline data={SPARKLINE_DATA} color={k.color} />
                 </div>
                 <div className="an-kpi-bottom">
                   <div className="an-kpi-value">{k.value}</div>
-                  <span className={`an-trend-badge ${isGood ? "good" : "bad"}`}>
-                    {k.up ? "↑" : "↓"} {k.trend}
-                  </span>
                 </div>
               </div>
-            );
-          })}
+          ))}
         </div>
 
         {/* ── Intelligence ── */}
@@ -560,7 +525,6 @@ function Analytics() {
                       <th>30D Forecast</th>
                       <th>Trend</th>
                       <th>Action</th>
-                      <th>Season Signal</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -582,33 +546,12 @@ function Analytics() {
                               {d.action}
                             </span>
                           </td>
-                          <td className="an-snote">{d.season_note || "—"}</td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
               </div>
-            </div>
-          </>
-        )}
-
-        {/* ── Seasonal Outlook ── */}
-        {seasonal.length > 0 && (
-          <>
-            <p className="an-sec">Seasonal Outlook</p>
-            <div className="an-seasonal-grid">
-              {seasonal.map((s, i) => (
-                <div key={i} className="an-seasonal-card">
-                  <p className="an-season-name">🗓 {s.season}</p>
-                  <div className="an-season-spike">+{s.expected_demand_spike_pct}%</div>
-                  <div className="an-season-sub">expected demand spike</div>
-                  <p className="an-season-meta">Starts in <strong>{s.starts_in_days}</strong> days</p>
-                  <div className="an-season-div" />
-                  <p className="an-season-products"><strong>Stock up:</strong> {s.products_to_stock.join(", ")}</p>
-                  <p className="an-season-deadline">Reorder by {s.reorder_deadline}</p>
-                </div>
-              ))}
             </div>
           </>
         )}

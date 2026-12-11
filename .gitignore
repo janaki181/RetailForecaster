@@ -143,6 +143,14 @@ vite.config.ts.timestamp-*
 __pycache__/
 *.pyc
 .env
+.venv/
+
+# Local application data and generated model artifacts
+backend/ml/artifacts/*.pkl
+backend/retailforecaster.db
+backend/retailforecaster.db.before-real-data-reset
+retailforecaster.db
+backend/uploads/
 
 # VS Code
 .vscode/

@@ -6,6 +6,8 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from alembic import command
+from alembic.config import Config
 
 from database import Base, engine, SessionLocal
 from ml.forecaster import retrain_all_models
@@ -22,6 +24,7 @@ from routers import (
     settings,
     forecast,
     reports,
+    imports as import_router,
 )
 
 load_dotenv()
@@ -42,6 +45,8 @@ def retrain_job():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    alembic_config = Config(os.path.join(os.path.dirname(__file__), "alembic.ini"))
+    command.upgrade(alembic_config, "head")
     run_seed()
     retrain_job()
 
@@ -74,6 +79,7 @@ app.include_router(users.router)
 app.include_router(settings.router)
 app.include_router(forecast.router)
 app.include_router(reports.router)
+app.include_router(import_router.router)
 
 
 @app.get("/")

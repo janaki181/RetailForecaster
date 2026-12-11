@@ -10,7 +10,7 @@ _llm = None
 class _FallbackLLM:
     """Returned when HF_API_TOKEN is missing or connection fails."""
     def invoke(self, prompt: str) -> str:
-        return "Insights unavailable — set HF_API_TOKEN in .env to enable AI insights."
+        return ""
 
 
 def _get_llm():
@@ -45,6 +45,8 @@ def _to_list(text: str, count: int) -> List[str]:
 def _generate(prompt: str, count: int) -> List[str]:
     try:
         response = _get_llm().invoke(prompt)
+        if not response or not str(response).strip():
+            return []
         result = _to_list(response if isinstance(response, str) else str(response), count)
         return result if result else [str(response).strip()]
     except Exception:
